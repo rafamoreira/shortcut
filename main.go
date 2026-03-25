@@ -144,6 +144,14 @@ func renderTemplate(templateDir, outputDir string, values map[string]string) err
 			return fmt.Errorf("processing path %s: %w", relPath, err)
 		}
 
+		// Files with a .tmpl extension are treated as templates: content is rendered
+		// and the .tmpl suffix is stripped from the output path. All other files are
+		// copied verbatim.
+		isTemplate := filepath.Ext(processedPath) == ".tmpl"
+		if isTemplate {
+			processedPath = strings.TrimSuffix(processedPath, ".tmpl")
+		}
+
 		destPath := filepath.Join(outputDir, processedPath)
 
 		if d.IsDir() {
@@ -155,9 +163,15 @@ func renderTemplate(templateDir, outputDir string, values map[string]string) err
 			return fmt.Errorf("reading %s: %w", path, err)
 		}
 
-		rendered, err := renderString(string(content), values)
-		if err != nil {
-			return fmt.Errorf("rendering %s: %w", relPath, err)
+		var outputContent []byte
+		if isTemplate {
+			rendered, err := renderString(string(content), values)
+			if err != nil {
+				return fmt.Errorf("rendering %s: %w", relPath, err)
+			}
+			outputContent = []byte(rendered)
+		} else {
+			outputContent = content
 		}
 
 		// Preserve the source file's permissions
@@ -170,7 +184,7 @@ func renderTemplate(templateDir, outputDir string, values map[string]string) err
 			return err
 		}
 
-		return os.WriteFile(destPath, []byte(rendered), sourceInfo.Mode())
+		return os.WriteFile(destPath, outputContent, sourceInfo.Mode())
 	})
 }
 
