@@ -84,10 +84,14 @@ func loadConfig(templateDir string) (*TemplateConfig, error) {
 }
 
 func promptVariables(config *TemplateConfig) (map[string]string, error) {
-	values := make(map[string]string)
-	reader := bufio.NewReader(os.Stdin)
+	return promptVariablesFrom(config, os.Stdin, os.Stdout)
+}
 
-	fmt.Printf("Setting up project from template: %s\n\n", config.Name)
+func promptVariablesFrom(config *TemplateConfig, in *os.File, out *os.File) (map[string]string, error) {
+	values := make(map[string]string)
+	reader := bufio.NewReader(in)
+
+	fmt.Fprintf(out, "Setting up project from template: %s\n\n", config.Name)
 
 	for _, v := range config.Variables {
 		prompt := v.Prompt
@@ -95,9 +99,9 @@ func promptVariables(config *TemplateConfig) (map[string]string, error) {
 			prompt = v.Name
 		}
 		if v.Default != "" {
-			fmt.Printf("%s [%s]: ", prompt, v.Default)
+			fmt.Fprintf(out, "%s [%s]: ", prompt, v.Default)
 		} else {
-			fmt.Printf("%s: ", prompt)
+			fmt.Fprintf(out, "%s: ", prompt)
 		}
 
 		input, err := reader.ReadString('\n')
@@ -171,7 +175,7 @@ func renderTemplate(templateDir, outputDir string, values map[string]string) err
 }
 
 func renderString(text string, values map[string]string) (string, error) {
-	tmpl, err := template.New("").Parse(text)
+	tmpl, err := template.New("").Option("missingkey=error").Parse(text)
 	if err != nil {
 		return "", err
 	}
@@ -191,7 +195,7 @@ func initGitRepo(dir string) error {
 	}{
 		{"git", []string{"init"}},
 		{"git", []string{"add", "-A"}},
-		{"git", []string{"commit", "-m", "initial"}},
+		{"git", []string{"-c", "commit.gpgsign=false", "commit", "-m", "initial"}},
 	}
 
 	for _, c := range cmds {
