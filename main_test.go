@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -56,19 +59,45 @@ func TestLoadConfig(t *testing.T) {
 			t.Fatal("expected error for invalid JSON")
 		}
 	})
+
+	t.Run("rejects empty template name", func(t *testing.T) {
+		dir := t.TempDir()
+		config := TemplateConfig{
+			Name:      "",
+			Variables: []Variable{{Name: "Foo", Prompt: "Enter foo"}},
+		}
+		data, _ := json.Marshal(config)
+		os.WriteFile(filepath.Join(dir, "shortcut.json"), data, 0o644)
+
+		_, err := loadConfig(dir)
+		if err == nil {
+			t.Fatal("expected error for empty template name")
+		}
+	})
+
+	t.Run("rejects variable with empty name", func(t *testing.T) {
+		dir := t.TempDir()
+		config := TemplateConfig{
+			Name:      "test",
+			Variables: []Variable{{Name: "", Prompt: "Enter something"}},
+		}
+		data, _ := json.Marshal(config)
+		os.WriteFile(filepath.Join(dir, "shortcut.json"), data, 0o644)
+
+		_, err := loadConfig(dir)
+		if err == nil {
+			t.Fatal("expected error for empty variable name")
+		}
+	})
 }
 
 func TestLoadLicenseTemplates(t *testing.T) {
-	t.Run("loads licenses from directory", func(t *testing.T) {
-		dir := t.TempDir()
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "mit.tmpl"), []byte("MIT License\n"), 0o644); err != nil {
-			t.Fatal(err)
+	t.Run("loads licenses from fs.FS", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"mit.tmpl": &fstest.MapFile{Data: []byte("MIT License\n")},
 		}
 
-		got, err := loadLicenseTemplates(dir)
+		got, err := loadLicenseTemplates(fsys)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -89,15 +118,39 @@ func TestLoadLicenseTemplates(t *testing.T) {
 		}
 	})
 
-	t.Run("errors when licenses directory is missing", func(t *testing.T) {
-		_, err := loadLicenseTemplates(filepath.Join(t.TempDir(), "missing"))
-		if err == nil {
-			t.Fatal("expected error for missing licenses dir")
+	t.Run("skips non-tmpl files", func(t *testing.T) {
+		fsys := fstest.MapFS{
+			"mit.tmpl":  &fstest.MapFile{Data: []byte("MIT License\n")},
+			"README.md": &fstest.MapFile{Data: []byte("not a license")},
+		}
+
+		got, err := loadLicenseTemplates(fsys)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("got %d licenses, want 1", len(got))
 		}
 	})
 
-	t.Run("bundled licenses directory is valid", func(t *testing.T) {
-		got, err := loadLicenseTemplates("licenses")
+	t.Run("returns empty slice for empty fs", func(t *testing.T) {
+		fsys := fstest.MapFS{}
+
+		got, err := loadLicenseTemplates(fsys)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("got %d licenses, want 0", len(got))
+		}
+	})
+
+	t.Run("bundled licenses are embedded and valid", func(t *testing.T) {
+		sub, err := fs.Sub(licensesFS, "licenses")
+		if err != nil {
+			t.Fatalf("unexpected error getting sub fs: %v", err)
+		}
+		got, err := loadLicenseTemplates(sub)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -207,8 +260,36 @@ func TestPromptVariables(t *testing.T) {
 		buf := make([]byte, 1024)
 		n, _ := out.Read(buf)
 		output := string(buf[:n])
-		if !contains(output, "MyVar:") {
+		if !strings.Contains(output, "MyVar:") {
 			t.Errorf("expected prompt to contain 'MyVar:', got %q", output)
+		}
+	})
+
+	t.Run("re-prompts when required variable is empty", func(t *testing.T) {
+		config := &TemplateConfig{
+			Name: "test",
+			Variables: []Variable{
+				{Name: "ProjectName", Prompt: "Project name"},
+			},
+		}
+
+		// First input is empty, second provides a value
+		var in bytes.Buffer
+		in.WriteString("\nmy-app\n")
+
+		var out bytes.Buffer
+		values, err := promptVariablesFrom(config, nil, &in, &out, time.Date(2026, time.March, 25, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		if values.Values["ProjectName"] != "my-app" {
+			t.Errorf("got ProjectName=%q, want %q", values.Values["ProjectName"], "my-app")
+		}
+
+		output := out.String()
+		if !strings.Contains(output, "Project name cannot be empty") {
+			t.Errorf("expected validation message, got %q", output)
 		}
 	})
 
@@ -255,16 +336,16 @@ func TestPromptVariables(t *testing.T) {
 		}
 
 		output := out.String()
-		if !contains(output, "Include license file?") {
+		if !strings.Contains(output, "Include license file?") {
 			t.Errorf("expected license selection prompt, got %q", output)
 		}
-		if !contains(output, "1) No") {
+		if !strings.Contains(output, "1) No") {
 			t.Errorf("expected first option to be no, got %q", output)
 		}
-		if !contains(output, "2) MIT") {
+		if !strings.Contains(output, "2) MIT") {
 			t.Errorf("expected MIT option, got %q", output)
 		}
-		if !contains(output, "License author name") {
+		if !strings.Contains(output, "License author name") {
 			t.Errorf("expected author prompt, got %q", output)
 		}
 	})
@@ -301,7 +382,7 @@ func TestPromptVariables(t *testing.T) {
 		if values.License.Author != "Jane Doe" {
 			t.Errorf("got LicenseAuthor=%q, want %q", values.License.Author, "Jane Doe")
 		}
-		if !contains(out.String(), "License author name cannot be empty") {
+		if !strings.Contains(out.String(), "License author name cannot be empty") {
 			t.Errorf("expected validation message, got %q", out.String())
 		}
 	})
@@ -461,6 +542,38 @@ func TestRenderTemplate(t *testing.T) {
 		err := renderTemplate("/nonexistent", "/tmp/out", map[string]string{})
 		if err == nil {
 			t.Fatal("expected error for missing template dir")
+		}
+	})
+
+	t.Run("errors when output directory already exists and is non-empty", func(t *testing.T) {
+		templateDir := t.TempDir()
+		contentDir := filepath.Join(templateDir, "template")
+		os.MkdirAll(contentDir, 0o755)
+		os.WriteFile(filepath.Join(contentDir, "file.txt"), []byte("hello"), 0o644)
+
+		outputDir := t.TempDir()
+		os.WriteFile(filepath.Join(outputDir, "existing.txt"), []byte("data"), 0o644)
+
+		err := renderTemplate(templateDir, outputDir, map[string]string{})
+		if err == nil {
+			t.Fatal("expected error for non-empty output directory")
+		}
+		if !strings.Contains(err.Error(), "already exists and is not empty") {
+			t.Errorf("unexpected error message: %v", err)
+		}
+	})
+
+	t.Run("allows writing to an empty existing directory", func(t *testing.T) {
+		templateDir := t.TempDir()
+		contentDir := filepath.Join(templateDir, "template")
+		os.MkdirAll(contentDir, 0o755)
+		os.WriteFile(filepath.Join(contentDir, "file.txt"), []byte("hello"), 0o644)
+
+		outputDir := t.TempDir() // exists but empty
+
+		err := renderTemplate(templateDir, outputDir, map[string]string{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 
@@ -631,10 +744,10 @@ func TestReferenceTemplate(t *testing.T) {
 		t.Fatal("go.mod not created")
 	}
 	got := string(data)
-	if !contains(got, "github.com/test/project") {
+	if !strings.Contains(got, "github.com/test/project") {
 		t.Errorf("go.mod missing module path, got: %s", got)
 	}
-	if !contains(got, "go 1.24") {
+	if !strings.Contains(got, "go 1.24") {
 		t.Errorf("go.mod missing go version, got: %s", got)
 	}
 
@@ -644,7 +757,7 @@ func TestReferenceTemplate(t *testing.T) {
 		t.Fatal(".gitignore not created")
 	}
 	got = string(data)
-	if !contains(got, "test-project") {
+	if !strings.Contains(got, "test-project") {
 		t.Errorf(".gitignore missing project name, got: %s", got)
 	}
 }
@@ -665,15 +778,3 @@ func tempFileWithContent(t *testing.T, content string) (*os.File, func()) {
 	}
 }
 
-func contains(s, substr string) bool {
-	return len(s) >= len(substr) && searchString(s, substr)
-}
-
-func searchString(s, substr string) bool {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return true
-		}
-	}
-	return false
-}

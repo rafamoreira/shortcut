@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,9 @@ import (
 	"text/template"
 	"time"
 )
+
+//go:embed licenses/*
+var licensesFS embed.FS
 
 type Variable struct {
 	Name    string `json:"name"`
@@ -44,8 +48,6 @@ type PromptResult struct {
 	Values  map[string]string
 	License *SelectedLicense
 }
-
-const licensesDir = "licenses"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -111,11 +113,25 @@ func loadConfig(templateDir string) (*TemplateConfig, error) {
 		return nil, fmt.Errorf("parsing config: %w", err)
 	}
 
+	if config.Name == "" {
+		return nil, fmt.Errorf("template name is required in %s", configPath)
+	}
+	for _, v := range config.Variables {
+		if v.Name == "" {
+			return nil, fmt.Errorf("variable name is required in %s", configPath)
+		}
+	}
+
 	return &config, nil
 }
 
 func promptVariables(config *TemplateConfig) (*PromptResult, error) {
-	licenses, err := loadLicenseTemplates(licensesDir)
+	licensesSub, err := fs.Sub(licensesFS, "licenses")
+	if err != nil {
+		return nil, fmt.Errorf("accessing embedded licenses: %w", err)
+	}
+
+	licenses, err := loadLicenseTemplates(licensesSub)
 	if err != nil {
 		return nil, err
 	}
@@ -135,23 +151,31 @@ func promptVariablesFrom(config *TemplateConfig, licenses []LicenseTemplate, in 
 		if prompt == "" {
 			prompt = v.Name
 		}
-		if v.Default != "" {
-			fmt.Fprintf(out, "%s [%s]: ", prompt, v.Default)
-		} else {
-			fmt.Fprintf(out, "%s: ", prompt)
-		}
 
-		input, err := reader.ReadString('\n')
-		if err != nil {
-			return nil, err
-		}
+		for {
+			if v.Default != "" {
+				fmt.Fprintf(out, "%s [%s]: ", prompt, v.Default)
+			} else {
+				fmt.Fprintf(out, "%s: ", prompt)
+			}
 
-		input = strings.TrimSpace(input)
-		if input == "" {
-			input = v.Default
-		}
+			input, err := reader.ReadString('\n')
+			if err != nil {
+				return nil, err
+			}
 
-		values[v.Name] = input
+			input = strings.TrimSpace(input)
+			if input == "" {
+				input = v.Default
+			}
+
+			if input != "" {
+				values[v.Name] = input
+				break
+			}
+
+			fmt.Fprintf(out, "%s cannot be empty\n", prompt)
+		}
 	}
 
 	if len(licenses) > 0 {
@@ -175,35 +199,37 @@ func promptVariablesFrom(config *TemplateConfig, licenses []LicenseTemplate, in 
 	return result, nil
 }
 
-func loadLicenseTemplates(dir string) ([]LicenseTemplate, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, fmt.Errorf("reading licenses dir %s: %w", dir, err)
-	}
-
+func loadLicenseTemplates(fsys fs.FS) ([]LicenseTemplate, error) {
 	var licenses []LicenseTemplate
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
 
-		name := entry.Name()
-		if filepath.Ext(name) != ".tmpl" {
-			continue
-		}
-
-		body, err := os.ReadFile(filepath.Join(dir, name))
+	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil, fmt.Errorf("reading license template %s: %w", name, err)
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if filepath.Ext(d.Name()) != ".tmpl" {
+			return nil
 		}
 
-		key := strings.TrimSuffix(name, ".tmpl")
+		body, err := fs.ReadFile(fsys, path)
+		if err != nil {
+			return fmt.Errorf("reading license template %s: %w", d.Name(), err)
+		}
+
+		key := strings.TrimSuffix(d.Name(), ".tmpl")
 		licenses = append(licenses, LicenseTemplate{
 			Key:    key,
 			Name:   strings.ToUpper(key),
 			Target: "LICENSE",
 			Body:   string(body),
 		})
+
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("reading licenses: %w", err)
 	}
 
 	sort.Slice(licenses, func(i, j int) bool {
@@ -270,6 +296,10 @@ func renderTemplate(templateDir, outputDir string, values map[string]string) err
 	info, err := os.Stat(contentDir)
 	if err != nil || !info.IsDir() {
 		return fmt.Errorf("template directory %s does not exist", contentDir)
+	}
+
+	if entries, err := os.ReadDir(outputDir); err == nil && len(entries) > 0 {
+		return fmt.Errorf("output directory %s already exists and is not empty", outputDir)
 	}
 
 	return filepath.WalkDir(contentDir, func(path string, d fs.DirEntry, err error) error {
