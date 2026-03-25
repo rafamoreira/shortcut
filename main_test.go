@@ -224,8 +224,8 @@ func TestRenderTemplate(t *testing.T) {
 		contentDir := filepath.Join(templateDir, "template")
 		os.MkdirAll(filepath.Join(contentDir, "cmd"), 0o755)
 
-		os.WriteFile(filepath.Join(contentDir, "go.mod"), []byte("module {{.Module}}\n\ngo {{.Version}}\n"), 0o644)
-		os.WriteFile(filepath.Join(contentDir, "cmd", "main.go"), []byte("package main\n\n// {{.Name}} entry point\n"), 0o644)
+		os.WriteFile(filepath.Join(contentDir, "go.mod.tmpl"), []byte("module {{.Module}}\n\ngo {{.Version}}\n"), 0o644)
+		os.WriteFile(filepath.Join(contentDir, "cmd", "main.go.tmpl"), []byte("package main\n\n// {{.Name}} entry point\n"), 0o644)
 
 		outputDir := filepath.Join(t.TempDir(), "output")
 		values := map[string]string{
@@ -265,7 +265,7 @@ func TestRenderTemplate(t *testing.T) {
 		contentDir := filepath.Join(templateDir, "template")
 		os.MkdirAll(contentDir, 0o755)
 
-		os.WriteFile(filepath.Join(contentDir, "{{.Name}}.txt"), []byte("content for {{.Name}}"), 0o644)
+		os.WriteFile(filepath.Join(contentDir, "{{.Name}}.txt.tmpl"), []byte("content for {{.Name}}"), 0o644)
 
 		outputDir := filepath.Join(t.TempDir(), "output")
 		values := map[string]string{"Name": "hello"}
@@ -289,7 +289,7 @@ func TestRenderTemplate(t *testing.T) {
 		contentDir := filepath.Join(templateDir, "template")
 		os.MkdirAll(contentDir, 0o755)
 
-		scriptPath := filepath.Join(contentDir, "run.sh")
+		scriptPath := filepath.Join(contentDir, "run.sh.tmpl")
 		os.WriteFile(scriptPath, []byte("#!/bin/sh\necho {{.Name}}"), 0o755)
 
 		outputDir := filepath.Join(t.TempDir(), "output")
@@ -316,12 +316,70 @@ func TestRenderTemplate(t *testing.T) {
 		}
 	})
 
+	t.Run("static files are copied verbatim", func(t *testing.T) {
+		templateDir := t.TempDir()
+		contentDir := filepath.Join(templateDir, "template")
+		os.MkdirAll(contentDir, 0o755)
+
+		// File without .tmpl extension: content should NOT be rendered
+		os.WriteFile(filepath.Join(contentDir, "raw.txt"), []byte("hello {{.Name}} world"), 0o644)
+
+		outputDir := filepath.Join(t.TempDir(), "output")
+		values := map[string]string{"Name": "replaced"}
+
+		err := renderTemplate(templateDir, outputDir, values)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		data, err := os.ReadFile(filepath.Join(outputDir, "raw.txt"))
+		if err != nil {
+			t.Fatalf("raw.txt not created: %v", err)
+		}
+		want := "hello {{.Name}} world"
+		if string(data) != want {
+			t.Errorf("static file content was modified:\ngot:  %q\nwant: %q", string(data), want)
+		}
+	})
+
+	t.Run("tmpl files have content rendered and extension stripped", func(t *testing.T) {
+		templateDir := t.TempDir()
+		contentDir := filepath.Join(templateDir, "template")
+		os.MkdirAll(contentDir, 0o755)
+
+		// File with .tmpl extension: content should be rendered, .tmpl stripped from output name
+		os.WriteFile(filepath.Join(contentDir, "config.yaml.tmpl"), []byte("name: {{.Name}}\nversion: {{.Version}}"), 0o644)
+
+		outputDir := filepath.Join(t.TempDir(), "output")
+		values := map[string]string{"Name": "myapp", "Version": "2.0"}
+
+		err := renderTemplate(templateDir, outputDir, values)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		// Output file should be config.yaml (not config.yaml.tmpl)
+		data, err := os.ReadFile(filepath.Join(outputDir, "config.yaml"))
+		if err != nil {
+			t.Fatalf("config.yaml not created: %v", err)
+		}
+		want := "name: myapp\nversion: 2.0"
+		if string(data) != want {
+			t.Errorf("rendered content:\ngot:  %q\nwant: %q", string(data), want)
+		}
+
+		// Original .tmpl file should not exist in output
+		if _, err := os.Stat(filepath.Join(outputDir, "config.yaml.tmpl")); err == nil {
+			t.Error("config.yaml.tmpl should not exist in output directory")
+		}
+	})
+
 	t.Run("handles dotfiles", func(t *testing.T) {
 		templateDir := t.TempDir()
 		contentDir := filepath.Join(templateDir, "template")
 		os.MkdirAll(contentDir, 0o755)
 
-		os.WriteFile(filepath.Join(contentDir, ".gitignore"), []byte("{{.Name}}\n*.out\n"), 0o644)
+		os.WriteFile(filepath.Join(contentDir, ".gitignore.tmpl"), []byte("{{.Name}}\n*.out\n"), 0o644)
 
 		outputDir := filepath.Join(t.TempDir(), "output")
 		values := map[string]string{"Name": "mybin"}
