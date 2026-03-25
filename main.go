@@ -4,12 +4,16 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"text/template"
+	"time"
 )
 
 type Variable struct {
@@ -22,6 +26,26 @@ type TemplateConfig struct {
 	Name      string     `json:"name"`
 	Variables []Variable `json:"variables"`
 }
+
+type LicenseTemplate struct {
+	Key    string
+	Name   string
+	Target string
+	Body   string
+}
+
+type SelectedLicense struct {
+	Template LicenseTemplate
+	Author   string
+	Year     string
+}
+
+type PromptResult struct {
+	Values  map[string]string
+	License *SelectedLicense
+}
+
+const licensesDir = "licenses"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -41,23 +65,30 @@ func main() {
 		os.Exit(1)
 	}
 
-	values, err := promptVariables(config)
+	result, err := promptVariables(config)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error reading input: %v\n", err)
 		os.Exit(1)
 	}
 
 	if outputDir == "" {
-		if projectName, ok := values["ProjectName"]; ok {
+		if projectName, ok := result.Values["ProjectName"]; ok {
 			outputDir = projectName
 		} else {
 			outputDir = config.Name
 		}
 	}
 
-	if err := renderTemplate(templateDir, outputDir, values); err != nil {
+	if err := renderTemplate(templateDir, outputDir, result.Values); err != nil {
 		fmt.Fprintf(os.Stderr, "Error rendering template: %v\n", err)
 		os.Exit(1)
+	}
+
+	if result.License != nil {
+		if err := renderLicense(outputDir, *result.License); err != nil {
+			fmt.Fprintf(os.Stderr, "Error rendering license: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
 	if err := initGitRepo(outputDir); err != nil {
@@ -83,13 +114,19 @@ func loadConfig(templateDir string) (*TemplateConfig, error) {
 	return &config, nil
 }
 
-func promptVariables(config *TemplateConfig) (map[string]string, error) {
-	return promptVariablesFrom(config, os.Stdin, os.Stdout)
+func promptVariables(config *TemplateConfig) (*PromptResult, error) {
+	licenses, err := loadLicenseTemplates(licensesDir)
+	if err != nil {
+		return nil, err
+	}
+
+	return promptVariablesFrom(config, licenses, os.Stdin, os.Stdout, time.Now())
 }
 
-func promptVariablesFrom(config *TemplateConfig, in *os.File, out *os.File) (map[string]string, error) {
+func promptVariablesFrom(config *TemplateConfig, licenses []LicenseTemplate, in io.Reader, out io.Writer, now time.Time) (*PromptResult, error) {
 	values := make(map[string]string)
 	reader := bufio.NewReader(in)
+	result := &PromptResult{Values: values}
 
 	fmt.Fprintf(out, "Setting up project from template: %s\n\n", config.Name)
 
@@ -117,7 +154,114 @@ func promptVariablesFrom(config *TemplateConfig, in *os.File, out *os.File) (map
 		values[v.Name] = input
 	}
 
-	return values, nil
+	if len(licenses) > 0 {
+		selected, err := promptLicenseSelection(reader, out, licenses)
+		if err != nil {
+			return nil, err
+		}
+		if selected != nil {
+			author, err := promptNonEmptyValue(reader, out, "License author name")
+			if err != nil {
+				return nil, err
+			}
+			result.License = &SelectedLicense{
+				Template: *selected,
+				Author:   author,
+				Year:     strconv.Itoa(now.Year()),
+			}
+		}
+	}
+
+	return result, nil
+}
+
+func loadLicenseTemplates(dir string) ([]LicenseTemplate, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("reading licenses dir %s: %w", dir, err)
+	}
+
+	var licenses []LicenseTemplate
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+
+		name := entry.Name()
+		if filepath.Ext(name) != ".tmpl" {
+			continue
+		}
+
+		body, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil, fmt.Errorf("reading license template %s: %w", name, err)
+		}
+
+		key := strings.TrimSuffix(name, ".tmpl")
+		licenses = append(licenses, LicenseTemplate{
+			Key:    key,
+			Name:   strings.ToUpper(key),
+			Target: "LICENSE",
+			Body:   string(body),
+		})
+	}
+
+	sort.Slice(licenses, func(i, j int) bool {
+		return licenses[i].Name < licenses[j].Name
+	})
+
+	return licenses, nil
+}
+
+func promptLicenseSelection(reader *bufio.Reader, out io.Writer, licenses []LicenseTemplate) (*LicenseTemplate, error) {
+	fmt.Fprintln(out, "Include license file?")
+	fmt.Fprintln(out, "1) No")
+	for i, license := range licenses {
+		fmt.Fprintf(out, "%d) %s\n", i+2, license.Name)
+	}
+	fmt.Fprint(out, "Select option [1]: ")
+
+	input, err := reader.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+
+	input = strings.TrimSpace(input)
+	if input == "" {
+		input = "1"
+	}
+
+	choice, err := strconv.Atoi(input)
+	if err != nil {
+		return nil, fmt.Errorf("invalid license selection %q", input)
+	}
+	if choice == 1 {
+		return nil, nil
+	}
+
+	index := choice - 2
+	if index < 0 || index >= len(licenses) {
+		return nil, fmt.Errorf("invalid license selection %q", input)
+	}
+
+	return &licenses[index], nil
+}
+
+func promptNonEmptyValue(reader *bufio.Reader, out io.Writer, prompt string) (string, error) {
+	for {
+		fmt.Fprintf(out, "%s: ", prompt)
+		input, err := reader.ReadString('\n')
+		if err != nil {
+			return "", err
+		}
+
+		input = strings.TrimSpace(input)
+		if input != "" {
+			return input, nil
+		}
+
+		fmt.Fprintf(out, "%s cannot be empty\n", prompt)
+	}
 }
 
 func renderTemplate(templateDir, outputDir string, values map[string]string) error {
@@ -188,6 +332,23 @@ func renderTemplate(templateDir, outputDir string, values map[string]string) err
 	})
 }
 
+func renderLicense(outputDir string, license SelectedLicense) error {
+	content, err := renderString(license.Template.Body, map[string]string{
+		"LicenseAuthor": license.Author,
+		"LicenseYear":   license.Year,
+	})
+	if err != nil {
+		return fmt.Errorf("rendering %s license: %w", license.Template.Name, err)
+	}
+
+	destPath := filepath.Join(outputDir, license.Template.Target)
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+		return err
+	}
+
+	return os.WriteFile(destPath, []byte(content), 0o644)
+}
+
 func renderString(text string, values map[string]string) (string, error) {
 	tmpl, err := template.New("").Option("missingkey=error").Parse(text)
 	if err != nil {
@@ -209,7 +370,7 @@ func initGitRepo(dir string) error {
 	}{
 		{"git", []string{"init"}},
 		{"git", []string{"add", "-A"}},
-		{"git", []string{"-c", "commit.gpgsign=false", "commit", "-m", "initial"}},
+		{"git", []string{"-c", "commit.gpgsign=false", "commit", "-m", "Initial"}},
 	}
 
 	for _, c := range cmds {

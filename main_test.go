@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestLoadConfig(t *testing.T) {
@@ -56,6 +58,58 @@ func TestLoadConfig(t *testing.T) {
 	})
 }
 
+func TestLoadLicenseTemplates(t *testing.T) {
+	t.Run("loads licenses from directory", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "mit.tmpl"), []byte("MIT License\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := loadLicenseTemplates(dir)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("got %d licenses, want 1", len(got))
+		}
+		if got[0].Key != "mit" {
+			t.Errorf("got key %q, want %q", got[0].Key, "mit")
+		}
+		if got[0].Name != "MIT" {
+			t.Errorf("got name %q, want %q", got[0].Name, "MIT")
+		}
+		if got[0].Target != "LICENSE" {
+			t.Errorf("got target %q, want %q", got[0].Target, "LICENSE")
+		}
+		if got[0].Body != "MIT License\n" {
+			t.Errorf("got body %q, want %q", got[0].Body, "MIT License\n")
+		}
+	})
+
+	t.Run("errors when licenses directory is missing", func(t *testing.T) {
+		_, err := loadLicenseTemplates(filepath.Join(t.TempDir(), "missing"))
+		if err == nil {
+			t.Fatal("expected error for missing licenses dir")
+		}
+	})
+
+	t.Run("bundled licenses directory is valid", func(t *testing.T) {
+		got, err := loadLicenseTemplates("licenses")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(got) == 0 {
+			t.Fatal("expected at least one bundled license")
+		}
+		if got[0].Target != "LICENSE" {
+			t.Errorf("got target %q, want %q", got[0].Target, "LICENSE")
+		}
+	})
+}
+
 func TestPromptVariables(t *testing.T) {
 	t.Run("user provides values", func(t *testing.T) {
 		config := &TemplateConfig{
@@ -76,16 +130,16 @@ func TestPromptVariables(t *testing.T) {
 		defer os.Remove(out.Name())
 		defer out.Close()
 
-		values, err := promptVariablesFrom(config, in, out)
+		values, err := promptVariablesFrom(config, nil, in, out, time.Date(2026, time.March, 25, 0, 0, 0, 0, time.UTC))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 
-		if values["Name"] != "alice" {
-			t.Errorf("got Name=%q, want %q", values["Name"], "alice")
+		if values.Values["Name"] != "alice" {
+			t.Errorf("got Name=%q, want %q", values.Values["Name"], "alice")
 		}
-		if values["Version"] != "1.0" {
-			t.Errorf("got Version=%q, want %q", values["Version"], "1.0")
+		if values.Values["Version"] != "1.0" {
+			t.Errorf("got Version=%q, want %q", values.Values["Version"], "1.0")
 		}
 	})
 
@@ -108,16 +162,16 @@ func TestPromptVariables(t *testing.T) {
 		defer os.Remove(out.Name())
 		defer out.Close()
 
-		values, err := promptVariablesFrom(config, in, out)
+		values, err := promptVariablesFrom(config, nil, in, out, time.Date(2026, time.March, 25, 0, 0, 0, 0, time.UTC))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 
-		if values["Name"] != "default-name" {
-			t.Errorf("got Name=%q, want %q", values["Name"], "default-name")
+		if values.Values["Name"] != "default-name" {
+			t.Errorf("got Name=%q, want %q", values.Values["Name"], "default-name")
 		}
-		if values["Lang"] != "go" {
-			t.Errorf("got Lang=%q, want %q", values["Lang"], "go")
+		if values.Values["Lang"] != "go" {
+			t.Errorf("got Lang=%q, want %q", values.Values["Lang"], "go")
 		}
 	})
 
@@ -139,13 +193,13 @@ func TestPromptVariables(t *testing.T) {
 		defer os.Remove(out.Name())
 		defer out.Close()
 
-		values, err := promptVariablesFrom(config, in, out)
+		values, err := promptVariablesFrom(config, nil, in, out, time.Date(2026, time.March, 25, 0, 0, 0, 0, time.UTC))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 
-		if values["MyVar"] != "hello" {
-			t.Errorf("got MyVar=%q, want %q", values["MyVar"], "hello")
+		if values.Values["MyVar"] != "hello" {
+			t.Errorf("got MyVar=%q, want %q", values.Values["MyVar"], "hello")
 		}
 
 		// Verify the prompt output used the variable name
@@ -155,6 +209,100 @@ func TestPromptVariables(t *testing.T) {
 		output := string(buf[:n])
 		if !contains(output, "MyVar:") {
 			t.Errorf("expected prompt to contain 'MyVar:', got %q", output)
+		}
+	})
+
+	t.Run("includes license selection and author prompt", func(t *testing.T) {
+		config := &TemplateConfig{
+			Name: "test",
+			Variables: []Variable{
+				{Name: "ProjectName", Prompt: "Project name"},
+			},
+		}
+
+		licenses := []LicenseTemplate{
+			{
+				Key:    "mit",
+				Name:   "MIT",
+				Target: "LICENSE",
+				Body:   "Copyright (c) {{.LicenseYear}} {{.LicenseAuthor}}\n",
+			},
+		}
+
+		var in bytes.Buffer
+		in.WriteString("my-app\n2\nJane Doe\n")
+
+		var out bytes.Buffer
+		values, err := promptVariablesFrom(config, licenses, &in, &out, time.Date(2026, time.March, 25, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		if values.Values["ProjectName"] != "my-app" {
+			t.Errorf("got ProjectName=%q, want %q", values.Values["ProjectName"], "my-app")
+		}
+		if values.License == nil {
+			t.Fatal("expected selected license")
+		}
+		if values.License.Template.Name != "MIT" {
+			t.Errorf("got License=%q, want %q", values.License.Template.Name, "MIT")
+		}
+		if values.License.Author != "Jane Doe" {
+			t.Errorf("got LicenseAuthor=%q, want %q", values.License.Author, "Jane Doe")
+		}
+		if values.License.Year != "2026" {
+			t.Errorf("got LicenseYear=%q, want %q", values.License.Year, "2026")
+		}
+
+		output := out.String()
+		if !contains(output, "Include license file?") {
+			t.Errorf("expected license selection prompt, got %q", output)
+		}
+		if !contains(output, "1) No") {
+			t.Errorf("expected first option to be no, got %q", output)
+		}
+		if !contains(output, "2) MIT") {
+			t.Errorf("expected MIT option, got %q", output)
+		}
+		if !contains(output, "License author name") {
+			t.Errorf("expected author prompt, got %q", output)
+		}
+	})
+
+	t.Run("rejects invalid license selection", func(t *testing.T) {
+		config := &TemplateConfig{Name: "test"}
+		licenses := []LicenseTemplate{{Key: "mit", Name: "MIT", Target: "LICENSE", Body: "body"}}
+
+		var in bytes.Buffer
+		in.WriteString("9\n")
+
+		var out bytes.Buffer
+		_, err := promptVariablesFrom(config, licenses, &in, &out, time.Date(2026, time.March, 25, 0, 0, 0, 0, time.UTC))
+		if err == nil {
+			t.Fatal("expected invalid selection error")
+		}
+	})
+
+	t.Run("requires non-empty license author", func(t *testing.T) {
+		config := &TemplateConfig{Name: "test"}
+		licenses := []LicenseTemplate{{Key: "mit", Name: "MIT", Target: "LICENSE", Body: "body"}}
+
+		var in bytes.Buffer
+		in.WriteString("2\n\nJane Doe\n")
+
+		var out bytes.Buffer
+		values, err := promptVariablesFrom(config, licenses, &in, &out, time.Date(2026, time.March, 25, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if values.License == nil {
+			t.Fatal("expected selected license")
+		}
+		if values.License.Author != "Jane Doe" {
+			t.Errorf("got LicenseAuthor=%q, want %q", values.License.Author, "Jane Doe")
+		}
+		if !contains(out.String(), "License author name cannot be empty") {
+			t.Errorf("expected validation message, got %q", out.String())
 		}
 	})
 }
@@ -395,6 +543,37 @@ func TestRenderTemplate(t *testing.T) {
 		}
 		if string(data) != "mybin\n*.out\n" {
 			t.Errorf("got %q, want %q", string(data), "mybin\n*.out\n")
+		}
+	})
+}
+
+func TestRenderLicense(t *testing.T) {
+	t.Run("creates selected license file", func(t *testing.T) {
+		outputDir := t.TempDir()
+		license := SelectedLicense{
+			Template: LicenseTemplate{
+				Key:    "mit",
+				Name:   "MIT",
+				Target: "LICENSE",
+				Body: "MIT License\n\n" +
+					"Copyright (c) {{.LicenseYear}} {{.LicenseAuthor}}\n",
+			},
+			Author: "Jane Doe",
+			Year:   "2026",
+		}
+
+		if err := renderLicense(outputDir, license); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		data, err := os.ReadFile(filepath.Join(outputDir, "LICENSE"))
+		if err != nil {
+			t.Fatalf("LICENSE not created: %v", err)
+		}
+
+		want := "MIT License\n\nCopyright (c) 2026 Jane Doe\n"
+		if string(data) != want {
+			t.Errorf("got %q, want %q", string(data), want)
 		}
 	})
 }
