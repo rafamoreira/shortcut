@@ -1,0 +1,20 @@
+{
+  "name": "go-project",
+  "variables": [
+    {
+      "name": "ProjectName",
+      "prompt": "Project name",
+      "default": "my-project"
+    },
+    {
+      "name": "GoModule",
+      "prompt": "Go module path",
+      "default": "github.com/example/my-project"
+    },
+    {
+      "name": "GoVersion",
+      "prompt": "Go version",
+      "default": "1.24"
+    }
+  ]
+}
