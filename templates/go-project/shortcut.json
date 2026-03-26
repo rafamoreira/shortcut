@@ -14,7 +14,7 @@
     {
       "name": "GoVersion",
       "prompt": "Go version",
-      "default": "1.24"
+      "default": "1.26.1"
     }
   ]
 }
