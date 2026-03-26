@@ -1,0 +1,20 @@
+{
+  "name": "django-project",
+  "variables": [
+    {
+      "name": "ProjectName",
+      "prompt": "Project name",
+      "default": "my-project"
+    },
+    {
+      "name": "PackageName",
+      "prompt": "Django project package name (underscored)",
+      "default": "my_project"
+    },
+    {
+      "name": "PythonVersion",
+      "prompt": "Python version",
+      "default": "3.13"
+    }
+  ]
+}

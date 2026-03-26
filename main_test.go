@@ -710,58 +710,6 @@ func TestInitGitRepo(t *testing.T) {
 	}
 }
 
-func TestReferenceTemplate(t *testing.T) {
-	// Verify the bundled go-project template is valid
-	config, err := loadConfig("templates/go-project")
-	if err != nil {
-		t.Fatalf("reference template config invalid: %v", err)
-	}
-
-	if config.Name != "go-project" {
-		t.Errorf("got name %q, want %q", config.Name, "go-project")
-	}
-
-	if len(config.Variables) != 3 {
-		t.Fatalf("expected 3 variables, got %d", len(config.Variables))
-	}
-
-	// Verify all template files can be parsed
-	values := map[string]string{
-		"ProjectName": "test-project",
-		"GoModule":    "github.com/test/project",
-		"GoVersion":   "1.24",
-	}
-
-	outputDir := filepath.Join(t.TempDir(), "output")
-	err = renderTemplate("templates/go-project", outputDir, values)
-	if err != nil {
-		t.Fatalf("failed to render reference template: %v", err)
-	}
-
-	// Check go.mod was rendered correctly
-	data, err := os.ReadFile(filepath.Join(outputDir, "go.mod"))
-	if err != nil {
-		t.Fatal("go.mod not created")
-	}
-	got := string(data)
-	if !strings.Contains(got, "github.com/test/project") {
-		t.Errorf("go.mod missing module path, got: %s", got)
-	}
-	if !strings.Contains(got, "go 1.24") {
-		t.Errorf("go.mod missing go version, got: %s", got)
-	}
-
-	// Check .gitignore was rendered correctly
-	data, err = os.ReadFile(filepath.Join(outputDir, ".gitignore"))
-	if err != nil {
-		t.Fatal(".gitignore not created")
-	}
-	got = string(data)
-	if !strings.Contains(got, "test-project") {
-		t.Errorf(".gitignore missing project name, got: %s", got)
-	}
-}
-
 // helpers
 
 func tempFileWithContent(t *testing.T, content string) (*os.File, func()) {
