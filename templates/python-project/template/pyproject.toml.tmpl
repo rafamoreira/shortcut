@@ -1,0 +1,24 @@
+[project]
+name = "{{.ProjectName}}"
+version = "0.1.0"
+description = ""
+requires-python = ">={{.PythonVersion}}"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.11",
+    "ty>=0.0.1a7",
+]
+
+[tool.uv]
+package = true
+
+[tool.uv.sources]
+{{.PackageName}} = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ty]
+python-version = "{{.PythonVersion}}"
