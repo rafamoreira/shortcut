@@ -22,20 +22,65 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 88
+target-version = "{{.RuffTargetVersion}}"
 
 [tool.ruff.lint]
-select = [
-    "E",
-    "W",
-    "F",
-    "I",
-    "UP",
-    "B",
-    "SIM",
-    "RUF",
+select = ["ALL"]
+ignore = [
+    "W191",
+    "E111",
+    "E114",
+    "E117",
+    "D206",
+    "D300",
+    "Q000",
+    "Q001",
+    "Q002",
+    "Q003",
+    "COM812",
+    "COM819",
+    "ISC001",
+    "ISC002",
+    "D203",
+    "D213",
+    "ANN101",
+    "ANN102",
+    "FIX002",
+    "TD002",
+    "TD003",
+    "ERA001",
+    "CPY001",
 ]
 
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = [
+    "S101",
+    "ANN",
+    "D",
+    "SLF001",
+    "PLR2004",
+]
+"**/migrations/*.py" = [
+    "D",
+    "ANN",
+    "N",
+    "RUF012",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["{{.PackageName}}"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-returns = 3
+max-branches = 12
+
 [tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
 docstring-code-format = true
 
 [tool.ty]

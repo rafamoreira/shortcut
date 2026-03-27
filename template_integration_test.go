@@ -69,14 +69,15 @@ func TestDjangoProjectTemplate(t *testing.T) {
 		t.Errorf("got name %q, want %q", config.Name, "django-project")
 	}
 
-	if len(config.Variables) != 3 {
-		t.Fatalf("expected 3 variables, got %d", len(config.Variables))
+	if len(config.Variables) != 4 {
+		t.Fatalf("expected 4 variables, got %d", len(config.Variables))
 	}
 
 	values := map[string]string{
-		"ProjectName":   "test-project",
-		"PackageName":   "test_project",
-		"PythonVersion": "3.13",
+		"ProjectName":       "test-project",
+		"PackageName":       "test_project",
+		"PythonVersion":     "3.13",
+		"RuffTargetVersion": "py313",
 	}
 
 	outputDir := filepath.Join(t.TempDir(), "output")
