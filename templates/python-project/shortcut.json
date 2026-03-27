@@ -15,6 +15,11 @@
       "name": "PythonVersion",
       "prompt": "Python version",
       "default": "3.13"
+    },
+    {
+      "name": "RuffTargetVersion",
+      "prompt": "Ruff target version",
+      "default": "py313"
     }
   ]
 }
