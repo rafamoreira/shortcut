@@ -725,4 +725,3 @@ func tempFileWithContent(t *testing.T, content string) (*os.File, func()) {
 		os.Remove(f.Name())
 	}
 }
-

@@ -13,6 +13,7 @@ dev = [
 
 [tool.uv]
 package = true
+exclude-newer = "30 days"
 
 [tool.uv.sources]
 {{.PackageName}} = { workspace = true }
@@ -85,3 +86,4 @@ docstring-code-format = true
 
 [tool.ty]
 python-version = "{{.PythonVersion}}"
+
